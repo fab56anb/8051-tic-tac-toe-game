@@ -1,0 +1,1009 @@
+ORG 0000H
+  LJMP START
+
+  ;========================
+  ; PIN DEFINITIONS
+  ;========================
+  RS    EQU P2.0
+  E     EQU P2.2
+  SR_DATA    EQU P2.3
+  SR_CLK EQU P2.4
+  SR_LATCH EQU P2.5
+
+  LCDPORT    EQU P3
+
+  LCD_LINE1 EQU 080H
+  LCD_LINE2 EQU 0C0H
+
+  ;========================
+  ; RAM MAP
+  ;========================
+  C1  EQU 30H
+  C2  EQU 31H
+  C3  EQU 32H
+  C4  EQU 33H
+  C5  EQU 34H
+  C6  EQU 35H
+  C7  EQU 36H
+  C8  EQU 37H
+  C9  EQU 38H
+
+  CURP EQU 39H
+  MODEF EQU 3AH
+  WINNER EQU 3BH
+
+  LED0 EQU 3CH
+  LED1 EQU 3DH
+  LED2 EQU 3EH
+
+  ;========================
+  ; START
+  ;========================
+
+START:
+  MOV P1,#0FFH
+  CLR SR_DATA
+  CLR SR_CLK
+  CLR SR_LATCH
+  LCALL DELAY_BIG
+  LCALL LCD_INIT
+
+MAIN_MENU:
+  LCALL CLEAR_BOARD
+  MOV WINNER,#00H
+  LCALL LED_REFRESH
+
+  MOV A,#01H
+  LCALL LCD_CMD
+
+  MOV A,#LCD_LINE1
+  LCALL LCD_CMD
+  MOV DPTR,#MSG1
+  LCALL LCD_PRINT
+
+  MOV A,#LCD_LINE2
+  LCALL LCD_CMD
+  MOV DPTR,#MSG2
+  LCALL LCD_PRINT
+
+WAIT_MODE:
+  LCALL KEY_SCAN
+  JZ WAIT_MODE
+
+  CJNE A,#'1',CHK_AI
+  MOV MODEF,#00H
+  LJMP START_GAME
+
+CHK_AI:
+  CJNE A,#'2',WAIT_MODE
+  MOV MODEF,#01H
+  LJMP START_GAME
+
+START_GAME:
+  MOV CURP,#01H
+  MOV WINNER,#00H
+  LCALL RENDER_BOARD
+
+GAME_LOOP:
+  MOV A,WINNER
+  JNZ GAME_OVER
+
+  ; AI turn only in PvAI and when current player is O
+  MOV A,MODEF
+  JZ HUMAN_TURN
+  MOV A,CURP
+  CJNE A,#02H,HUMAN_TURN
+
+AI_TURN:
+  LCALL AI_MOVE
+  LCALL CHECK_WIN
+  MOV WINNER,A
+  MOV A,WINNER
+  JNZ AI_SHOW_END
+
+  LCALL CHECK_DRAW
+  CJNE A,#01H,AI_SET_X
+  MOV WINNER,#03H
+  LJMP AI_SHOW_END
+
+AI_SET_X:
+  MOV CURP,#01H
+  LCALL RENDER_BOARD
+  LJMP GAME_LOOP
+
+AI_SHOW_END:
+  LCALL RENDER_BOARD
+  LJMP GAME_LOOP
+
+HUMAN_TURN:
+
+WAIT_KEY:
+  LCALL KEY_SCAN
+  JZ WAIT_KEY
+
+  ; C = restart to menu
+  CJNE A,#'C',NOT_RESTART
+  LJMP MAIN_MENU
+
+NOT_RESTART:
+  LCALL HANDLE_KEY
+  JNC WAIT_KEY
+
+  LCALL CHECK_WIN
+  MOV WINNER,A
+  MOV A,WINNER
+  JNZ SHOW_END_BOARD
+
+  LCALL CHECK_DRAW
+  CJNE A,#01H,TOGGLE_PLAYER
+  MOV WINNER,#03H
+  LJMP SHOW_END_BOARD
+
+TOGGLE_PLAYER:
+  MOV A,CURP
+  CJNE A,#01H,SET_X
+  MOV CURP,#02H
+  LCALL RENDER_BOARD
+  LJMP GAME_LOOP
+
+SET_X:
+  MOV CURP,#01H
+  LCALL RENDER_BOARD
+  LJMP GAME_LOOP
+
+SHOW_END_BOARD:
+  LCALL RENDER_BOARD
+  LJMP GAME_LOOP
+
+  ;========================
+  ; GAME OVER SCREEN
+  ;========================
+
+GAME_OVER:
+  MOV A,#01H
+  LCALL LCD_CMD
+
+  MOV A,#LCD_LINE1
+  LCALL LCD_CMD
+
+  MOV A,WINNER
+  CJNE A,#01H,CHK_O_WIN
+  MOV DPTR,#MSG_XWIN
+  LCALL LCD_PRINT
+  LJMP SHOW_RESTART
+
+CHK_O_WIN:
+  CJNE A,#02H,CHK_DRAW_MSG
+  MOV DPTR,#MSG_OWIN
+  LCALL LCD_PRINT
+  LJMP SHOW_RESTART
+
+CHK_DRAW_MSG:
+  MOV DPTR,#MSG_DRAW
+  LCALL LCD_PRINT
+
+SHOW_RESTART:
+  MOV A,#LCD_LINE2
+  LCALL LCD_CMD
+  MOV DPTR,#MSG_RST
+  LCALL LCD_PRINT
+
+WAIT_RST:
+  LCALL KEY_SCAN
+  JZ WAIT_RST
+  CJNE A,#'C',WAIT_RST
+  LJMP MAIN_MENU
+
+  ;========================
+  ; HANDLE HUMAN KEY
+  ; IN: A = key char
+  ; OUT: C = 1 valid move placed
+  ;      C = 0 invalid / occupied / bad key
+  ;========================
+
+HANDLE_KEY:
+  CLR C
+
+  CJNE A,#'1',HK2
+  MOV R0,#C1
+  LJMP TRY_PLACE
+
+HK2:
+  CJNE A,#'2',HK3
+  MOV R0,#C2
+  LJMP TRY_PLACE
+
+HK3:
+  CJNE A,#'3',HK4
+  MOV R0,#C3
+  LJMP TRY_PLACE
+
+HK4:
+  CJNE A,#'4',HK5
+  MOV R0,#C4
+  LJMP TRY_PLACE
+
+HK5:
+  CJNE A,#'5',HK6
+  MOV R0,#C5
+  LJMP TRY_PLACE
+
+HK6:
+  CJNE A,#'6',HK7
+  MOV R0,#C6
+  LJMP TRY_PLACE
+
+HK7:
+  CJNE A,#'7',HK8
+  MOV R0,#C7
+  LJMP TRY_PLACE
+
+HK8:
+  CJNE A,#'8',HK9
+  MOV R0,#C8
+  LJMP TRY_PLACE
+
+HK9:
+  CJNE A,#'9',HK_BAD
+  MOV R0,#C9
+  LJMP TRY_PLACE
+
+HK_BAD:
+  RET
+
+TRY_PLACE:
+  MOV A,@R0
+  JZ DO_PLACE
+  LCALL SHOW_INVALID
+  RET
+
+DO_PLACE:
+  MOV A,CURP
+  MOV @R0,A
+  SETB C
+  RET
+
+  ;========================
+  ; STRONGER RULE-BASED AI
+  ; 1) Win
+  ; 2) Block
+  ; 3) Center
+  ; 4) Opposite corner
+  ; 5) Any corner
+  ; 6) Any side
+  ;========================
+
+AI_MOVE:
+  LCALL FIND_WINNING_MOVE_O
+  JC AI_DO_SET
+
+  LCALL FIND_BLOCK_MOVE_X
+  JC AI_DO_SET
+
+  MOV R0,#C5
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV A,C1
+  CJNE A,#01H,AI_OC2
+  MOV R0,#C9
+  MOV A,@R0
+  JZ AI_DO_SET
+
+AI_OC2:
+  MOV A,C9
+  CJNE A,#01H,AI_OC3
+  MOV R0,#C1
+  MOV A,@R0
+  JZ AI_DO_SET
+
+AI_OC3:
+  MOV A,C3
+  CJNE A,#01H,AI_OC4
+  MOV R0,#C7
+  MOV A,@R0
+  JZ AI_DO_SET
+
+AI_OC4:
+  MOV A,C7
+  CJNE A,#01H,AI_ANY_CORNER
+  MOV R0,#C3
+  MOV A,@R0
+  JZ AI_DO_SET
+
+AI_ANY_CORNER:
+  MOV R0,#C1
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV R0,#C3
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV R0,#C7
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV R0,#C9
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV R0,#C2
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV R0,#C4
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV R0,#C6
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  MOV R0,#C8
+  MOV A,@R0
+  JZ AI_DO_SET
+
+  RET
+
+AI_DO_SET:
+  MOV @R0,#02H
+  LCALL DELAY_BIG
+  RET
+
+  ;========================
+  ; FIND WINNING MOVE FOR O
+  ;========================
+
+FIND_WINNING_MOVE_O:
+  MOV B,#02H
+  LCALL FIND_TWO_IN_LINE
+  RET
+
+  ;========================
+  ; FIND BLOCK MOVE AGAINST X
+  ;========================
+
+FIND_BLOCK_MOVE_X:
+  MOV B,#01H
+  LCALL FIND_TWO_IN_LINE
+  RET
+
+  ;========================
+  ; FIND_TWO_IN_LINE
+  ;========================
+
+FIND_TWO_IN_LINE:
+  CLR C
+
+  MOV R1,#C1
+  MOV R2,#C2
+  MOV R3,#C3
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  MOV R1,#C4
+  MOV R2,#C5
+  MOV R3,#C6
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  MOV R1,#C7
+  MOV R2,#C8
+  MOV R3,#C9
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  MOV R1,#C1
+  MOV R2,#C4
+  MOV R3,#C7
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  MOV R1,#C2
+  MOV R2,#C5
+  MOV R3,#C8
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  MOV R1,#C3
+  MOV R2,#C6
+  MOV R3,#C9
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  MOV R1,#C1
+  MOV R2,#C5
+  MOV R3,#C9
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  MOV R1,#C3
+  MOV R2,#C5
+  MOV R3,#C7
+  LCALL CHECK_LINE_3
+  JC FTL_DONE
+
+  CLR C
+
+FTL_DONE:
+  RET
+
+  ;========================
+  ; CHECK_LINE_3
+  ;========================
+
+CHECK_LINE_3:
+  MOV A,R1
+  MOV R0,A
+  MOV A,@R0
+  JNZ CL_CASE2
+
+  MOV A,R2
+  MOV R0,A
+  MOV A,@R0
+  XRL A,B
+  JNZ CL_CASE2
+
+  MOV A,R3
+  MOV R0,A
+  MOV A,@R0
+  XRL A,B
+  JNZ CL_CASE2
+
+  MOV A,R1
+  MOV R0,A
+  SETB C
+  RET
+
+CL_CASE2:
+  MOV A,R2
+  MOV R0,A
+  MOV A,@R0
+  JNZ CL_CASE3
+
+  MOV A,R1
+  MOV R0,A
+  MOV A,@R0
+  XRL A,B
+  JNZ CL_CASE3
+
+  MOV A,R3
+  MOV R0,A
+  MOV A,@R0
+  XRL A,B
+  JNZ CL_CASE3
+
+  MOV A,R2
+  MOV R0,A
+  SETB C
+  RET
+
+CL_CASE3:
+  MOV A,R3
+  MOV R0,A
+  MOV A,@R0
+  JNZ CL_FAIL
+
+  MOV A,R1
+  MOV R0,A
+  MOV A,@R0
+  XRL A,B
+  JNZ CL_FAIL
+
+  MOV A,R2
+  MOV R0,A
+  MOV A,@R0
+  XRL A,B
+  JNZ CL_FAIL
+
+  MOV A,R3
+  MOV R0,A
+  SETB C
+  RET
+
+CL_FAIL:
+  CLR C
+  RET
+
+  ;========================
+  ; CLEAR BOARD
+  ;========================
+
+CLEAR_BOARD:
+  MOV R0,#C1
+  MOV R7,#09
+
+CB1:
+  MOV @R0,#00H
+  INC R0
+  DJNZ R7,CB1
+  RET
+
+  ;========================
+  ; RENDER STATUS ONLY
+  ;========================
+
+RENDER_BOARD:
+  LCALL LED_REFRESH
+
+  MOV A,#01H
+  LCALL LCD_CMD
+
+  MOV A,#LCD_LINE1
+  LCALL LCD_CMD
+  MOV DPTR,#MSG_TURN
+  LCALL LCD_PRINT
+
+  MOV A,CURP
+  CJNE A,#01H,RB_SHOW_O
+  MOV A,#'X'
+  LCALL LCD_DATA
+  LJMP RB_LINE2
+
+RB_SHOW_O:
+  MOV A,#'O'
+  LCALL LCD_DATA
+
+RB_LINE2:
+  MOV A,#LCD_LINE2
+  LCALL LCD_CMD
+  MOV DPTR,#MSG_PLAY
+  LCALL LCD_PRINT
+  RET
+
+  ;========================
+  ; LED REFRESH
+  ; X = GREEN
+  ; O = RED
+  ;========================
+
+LED_REFRESH:
+  MOV LED0,#00H
+  MOV LED1,#00H
+  MOV LED2,#00H
+
+  MOV A,C1
+  JZ LR_C2
+  CJNE A,#01H,LR_C1_O
+  ORL LED0,#01H
+  LJMP LR_C2
+
+LR_C1_O:
+  ORL LED0,#02H
+
+LR_C2:
+  MOV A,C2
+  JZ LR_C3
+  CJNE A,#01H,LR_C2_O
+  ORL LED0,#04H
+  LJMP LR_C3
+
+LR_C2_O:
+  ORL LED0,#08H
+
+LR_C3:
+  MOV A,C3
+  JZ LR_C4
+  CJNE A,#01H,LR_C3_O
+  ORL LED0,#10H
+  LJMP LR_C4
+
+LR_C3_O:
+  ORL LED0,#20H
+
+LR_C4:
+  MOV A,C4
+  JZ LR_C5
+  CJNE A,#01H,LR_C4_O
+  ORL LED0,#40H
+  LJMP LR_C5
+
+LR_C4_O:
+  ORL LED0,#80H
+
+LR_C5:
+  MOV A,C5
+  JZ LR_C6
+  CJNE A,#01H,LR_C5_O
+  ORL LED1,#01H
+  LJMP LR_C6
+
+LR_C5_O:
+  ORL LED1,#02H
+
+LR_C6:
+  MOV A,C6
+  JZ LR_C7
+  CJNE A,#01H,LR_C6_O
+  ORL LED1,#04H
+  LJMP LR_C7
+
+LR_C6_O:
+  ORL LED1,#08H
+
+LR_C7:
+  MOV A,C7
+  JZ LR_C8
+  CJNE A,#01H,LR_C7_O
+  ORL LED1,#10H
+  LJMP LR_C8
+
+LR_C7_O:
+  ORL LED1,#20H
+
+LR_C8:
+  MOV A,C8
+  JZ LR_C9
+  CJNE A,#01H,LR_C8_O
+  ORL LED1,#40H
+  LJMP LR_C9
+
+LR_C8_O:
+  ORL LED1,#80H
+
+LR_C9:
+  MOV A,C9
+  JZ LR_SHIFT
+  CJNE A,#01H,LR_C9_O
+  ORL LED2,#01H
+  LJMP LR_SHIFT
+
+LR_C9_O:
+  ORL LED2,#02H
+
+LR_SHIFT:
+  CLR SR_LATCH
+  MOV A,LED2
+  LCALL SHIFT_BYTE
+  MOV A,LED1
+  LCALL SHIFT_BYTE
+  MOV A,LED0
+  LCALL SHIFT_BYTE
+  SETB SR_LATCH
+  NOP
+  CLR SR_LATCH
+  RET
+
+  ;========================
+  ; SHIFT BYTE OUT TO 74HC595
+  ;========================
+
+SHIFT_BYTE:
+  MOV R7,#08
+
+SB1:
+  RLC A
+  JNC SB0
+  SETB SR_DATA
+  LJMP SBCLK
+
+SB0:
+  CLR SR_DATA
+
+SBCLK:
+  SETB SR_CLK
+  NOP
+  CLR SR_CLK
+  DJNZ R7,SB1
+  RET
+
+  ;========================
+  ; CHECK DRAW
+  ;========================
+
+CHECK_DRAW:
+  MOV R0,#C1
+  MOV R7,#09
+
+CD1:
+  MOV A,@R0
+  JZ CD_NOT
+  INC R0
+  DJNZ R7,CD1
+  MOV A,#01H
+  RET
+
+CD_NOT:
+  MOV A,#00H
+  RET
+
+  ;========================
+  ; CHECK WIN
+  ;========================
+
+CHECK_WIN:
+  MOV A,C1
+  JZ CW2
+  CJNE A,C2,CW2
+  CJNE A,C3,CW2
+  RET
+
+CW2:
+  MOV A,C4
+  JZ CW3
+  CJNE A,C5,CW3
+  CJNE A,C6,CW3
+  RET
+
+CW3:
+  MOV A,C7
+  JZ CW4
+  CJNE A,C8,CW4
+  CJNE A,C9,CW4
+  RET
+
+CW4:
+  MOV A,C1
+  JZ CW5
+  CJNE A,C4,CW5
+  CJNE A,C7,CW5
+  RET
+
+CW5:
+  MOV A,C2
+  JZ CW6
+  CJNE A,C5,CW6
+  CJNE A,C8,CW6
+  RET
+
+CW6:
+  MOV A,C3
+  JZ CW7
+  CJNE A,C6,CW7
+  CJNE A,C9,CW7
+  RET
+
+CW7:
+  MOV A,C1
+  JZ CW8
+  CJNE A,C5,CW8
+  CJNE A,C9,CW8
+  RET
+
+CW8:
+  MOV A,C3
+  JZ CW_NONE
+  CJNE A,C5,CW_NONE
+  CJNE A,C7,CW_NONE
+  RET
+
+CW_NONE:
+  MOV A,#00H
+  RET
+
+  ;========================
+  ; SHOW INVALID MOVE
+  ;========================
+
+SHOW_INVALID:
+  MOV A,#01H
+  LCALL LCD_CMD
+
+  MOV A,#LCD_LINE1
+  LCALL LCD_CMD
+  MOV DPTR,#MSG_INV
+  LCALL LCD_PRINT
+
+  MOV A,#LCD_LINE2
+  LCALL LCD_CMD
+  MOV DPTR,#MSG_INV2
+  LCALL LCD_PRINT
+
+  LCALL DELAY_BIG
+  LCALL DELAY_BIG
+  LCALL RENDER_BOARD
+  RET
+
+  ;========================
+  ; LCD ROUTINES
+  ;========================
+
+LCD_INIT:
+  MOV A,#38H
+  LCALL LCD_CMD
+  MOV A,#0CH
+  LCALL LCD_CMD
+  MOV A,#01H
+  LCALL LCD_CMD
+  MOV A,#06H
+  LCALL LCD_CMD
+  MOV A,#LCD_LINE1
+  LCALL LCD_CMD
+  RET
+
+LCD_CMD:
+  CLR RS
+  MOV LCDPORT,A
+  SETB E
+  LCALL DELAY
+  CLR E
+  LCALL DELAY
+  RET
+
+LCD_DATA:
+  SETB RS
+  MOV LCDPORT,A
+  SETB E
+  LCALL DELAY
+  CLR E
+  LCALL DELAY
+  RET
+
+LCD_PRINT:
+LP1:
+  CLR A
+  MOVC A,@A+DPTR
+  JZ LP2
+  LCALL LCD_DATA
+  INC DPTR
+  LJMP LP1
+
+LP2:
+  RET
+
+  ;========================
+  ; KEYPAD SCAN
+  ;========================
+
+KEY_SCAN:
+  MOV P1,#0FEH
+  JNB P1.4,KEY_7
+  JNB P1.5,KEY_8
+  JNB P1.6,KEY_9
+  JNB P1.7,KEY_DIV
+
+  MOV P1,#0FDH
+  JNB P1.4,KEY_4
+  JNB P1.5,KEY_5
+  JNB P1.6,KEY_6
+  JNB P1.7,KEY_MUL
+
+  MOV P1,#0FBH
+  JNB P1.4,KEY_1
+  JNB P1.5,KEY_2
+  JNB P1.6,KEY_3
+  JNB P1.7,KEY_SUB
+
+  MOV P1,#0F7H
+  JNB P1.4,KEY_ON
+  JNB P1.5,KEY_0
+  JNB P1.6,KEY_EQ
+  JNB P1.7,KEY_ADD
+
+  MOV A,#00H
+  RET
+
+KEY_DIV:
+  MOV A,#'/'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_9:
+  MOV A,#'9'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_8:
+  MOV A,#'8'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_7:
+  MOV A,#'7'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_MUL:
+  MOV A,#'*'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_6:
+  MOV A,#'6'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_5:
+  MOV A,#'5'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_4:
+  MOV A,#'4'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_SUB:
+  MOV A,#'-'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_3:
+  MOV A,#'3'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_2:
+  MOV A,#'2'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_1:
+  MOV A,#'1'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_ADD:
+  MOV A,#'+'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_EQ:
+  MOV A,#'='
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_0:
+  MOV A,#'0'
+  LCALL WAIT_RELEASE
+  RET
+
+KEY_ON:
+  MOV A,#'C'
+  LCALL WAIT_RELEASE
+  RET
+
+WAIT_RELEASE:
+  PUSH ACC
+
+WR1:
+  MOV P1,#0F0H
+  MOV B,P1
+
+  MOV A,B
+  ANL A,#0F0H
+  CJNE A,#0F0H,WR1
+  LCALL DELAY
+  POP ACC
+  RET
+
+  ;========================
+  ; DELAYS
+  ;========================
+
+DELAY:
+  MOV R6,#20
+
+D1:
+  MOV R7,#255
+
+D2:
+  DJNZ R7,D2
+  DJNZ R6,D1
+  RET
+
+DELAY_BIG:
+  MOV R4,#80
+
+D3:
+  LCALL DELAY
+  DJNZ R4,D3
+  RET
+
+  ;========================
+  ; STRINGS
+  ;========================
+
+MSG1: DB '1:PVP   2:AI',0
+MSG2: DB 'Press 1 or 2',0
+MSG_INV: DB 'Invalid move',0
+MSG_INV2: DB 'Choose empty cell',0
+MSG_XWIN: DB 'Player X wins',0
+MSG_OWIN: DB 'Player O wins',0
+MSG_DRAW: DB 'Game Draw',0
+MSG_RST: DB 'Press C to restart',0
+MSG_TURN: DB 'Turn: ',0
+MSG_PLAY: DB 'Use LED board',0
+
+END
